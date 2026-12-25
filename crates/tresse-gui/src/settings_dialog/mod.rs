@@ -3,7 +3,7 @@
 //! Appearance takes effect as it is chosen; there is nothing to save, so the
 //! form is a panel with Done.
 
-use gpui_adaptive::{ActiveScale as _, Fields, Form, Segments, Setting, Swatches, Text};
+use fiber::{ActiveScale as _, Fields, Form, Segments, Setting, Swatches, Text};
 use gpui_adaptive_colors::Color;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Window, rems};
@@ -46,7 +46,7 @@ impl SettingsForm {
                 }
             });
         let fields = Fields::new()
-            .child(Text::title("Appearance"))
+            .child(Text::section("Appearance"))
             .child(
                 Setting::new("Theme")
                     .detail("System follows the desktop as it changes")
@@ -72,7 +72,7 @@ impl SettingsForm {
 impl Render for SettingsForm {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let space = cx.scale().space_xl;
-        gpui_adaptive::prim::column()
+        fiber::prim::column()
             .gap(space)
             .child(self.render_appearance(cx))
     }

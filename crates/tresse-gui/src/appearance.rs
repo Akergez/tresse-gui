@@ -10,8 +10,8 @@
 //! behind the toolkit's two modes, so choosing between light and dark here
 //! goes on being a matter of `Theme::change`.
 
-use gpui_adaptive::ActiveScale as _;
-use gpui_adaptive::theme::{Theme, ThemeMode};
+use fiber::ActiveScale as _;
+use fiber::theme::{Theme, ThemeMode};
 use gpui_adaptive_colors::{AdaptiveColors, Color, Options, Seed, Source};
 use gpui_kit::{App, Pixels, Window};
 

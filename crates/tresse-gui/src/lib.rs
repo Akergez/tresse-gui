@@ -7,7 +7,7 @@
 //! or a new one made in place.
 //!
 //! The engine behind it is `tresse-client`; this crate is the interface,
-//! drawn with the `gpui-adaptive` design system (gpui-kit underneath), once
+//! drawn with the `fiber` design system (gpui-kit underneath), once
 //! for a pointer and a finger alike.
 //!
 //! This is a library so that Android can load it: there the system starts a
@@ -45,7 +45,7 @@ pub fn run() {
         .init();
 
     gpui_kit::application()
-        .with_assets(gpui_adaptive::AllAssets)
+        .with_assets(fiber::AllAssets)
         .run(start);
 }
 
@@ -55,11 +55,11 @@ fn start(cx: &mut gpui_kit::App) {
     // On Android `launch::run` has done this already.
     #[cfg(not(target_os = "android"))]
     gpui_android_glue::init(cx);
-    gpui_adaptive::init(input_mode(), cx);
     settings::Settings::install(cx);
+    appearance::init(cx);
+    fiber::init(input_mode(), cx);
     sync_engine::SyncEngine::install(cx);
     connect::install(cx);
-    appearance::init(cx);
     appearance::apply(None, cx);
     shell::init(cx);
     shell::open_window(cx);
@@ -68,11 +68,11 @@ fn start(cx: &mut gpui_kit::App) {
 /// A finger on Android; a pointer everywhere else, unless
 /// `TRESSE_GUI_INPUT=touch` asks for a desktop window drawn for a finger,
 /// which is how the phone's skin is looked at and scripted without a phone.
-fn input_mode() -> gpui_adaptive::InputMode {
+fn input_mode() -> fiber::InputMode {
     if cfg!(target_os = "android") || std::env::var("TRESSE_GUI_INPUT").as_deref() == Ok("touch") {
-        gpui_adaptive::InputMode::Touch
+        fiber::InputMode::Touch
     } else {
-        gpui_adaptive::InputMode::Pointer
+        fiber::InputMode::Pointer
     }
 }
 
@@ -85,7 +85,7 @@ fn android_main(app: gpui_android_glue::launch::AndroidApp) {
     run(
         app,
         Config::new("tresse-gui").filter("warn,tresse_gui=info"),
-        gpui_adaptive::AllAssets,
+        fiber::AllAssets,
         start,
     );
 }

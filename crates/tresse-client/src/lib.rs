@@ -29,14 +29,26 @@ mod worktree;
 
 mod commands {
     pub mod commit;
+    pub mod gc;
+    pub mod history;
     pub mod init;
     pub mod restore;
+    pub mod revert;
     pub mod sync;
 }
 
+pub use commands::commit::CommitResult;
+pub use commands::gc::GcResult;
+pub use commands::history::{PathHistoryItem, RepoOverview, TrackedFile, VersionEntry};
+pub use commands::restore::RestoreResult;
+pub use commands::revert::RevertResult;
 pub use config::{RemoteConfig, StorageType, TresseConfig};
 pub use config_share::{KeyChoice, choose_key, marks_new_repository};
 pub use rdx_sync_s3::connect_url;
+pub use tresse_lib::entry::TreeEntryKind as PathKind;
+pub use tresse_lib::history::{
+    FileView as FileDiffView, Highlight, PathChange, PathStatus, Segment as DiffSegment,
+};
 pub use vault::{Entry, FsVault, Meta, Vault, VaultLock, Written};
 
 use std::io;
@@ -107,6 +119,102 @@ pub fn edit(repo: &Repo, write: impl FnOnce() -> Result<(), String>) -> Result<(
 
 pub fn commit(repo: &Repo) -> Result<(), String> {
     commands::commit::run(repo).map_err(|e| e.to_string())
+}
+
+pub fn commit_with_report(repo: &Repo) -> Result<CommitResult, String> {
+    commands::commit::run_with_report(repo).map_err(|e| e.to_string())
+}
+
+/// High-level summary of the repository: version count, files, objects, languages.
+pub fn overview(repo: &Repo) -> Result<RepoOverview, String> {
+    commands::history::overview(repo).map_err(|e| e.to_string())
+}
+
+/// All versions in the repository, newest first, with changed path summaries.
+pub fn list_versions(repo: &Repo) -> Result<Vec<VersionEntry>, String> {
+    commands::history::list_versions(repo).map_err(|e| e.to_string())
+}
+
+/// Painted diff of a single path at a given version (against its canonical predecessor).
+pub fn version_diff_file(
+    repo: &Repo,
+    version_source: u64,
+    path: &str,
+) -> Result<FileDiffView, String> {
+    commands::history::version_diff_file(repo, version_source, path).map_err(|e| e.to_string())
+}
+
+/// Changed paths between two versions (`base_source` → `target_source`).
+pub fn compare_versions(
+    repo: &Repo,
+    base_source: Option<u64>,
+    target_source: u64,
+) -> Result<Vec<PathChange>, String> {
+    commands::history::compare_versions(repo, base_source, target_source).map_err(|e| e.to_string())
+}
+
+/// Painted diff of a single path between two versions.
+pub fn compare_file(
+    repo: &Repo,
+    base_source: Option<u64>,
+    target_source: u64,
+    path: &str,
+) -> Result<FileDiffView, String> {
+    commands::history::compare_file(repo, base_source, target_source, path)
+        .map_err(|e| e.to_string())
+}
+
+/// All files tracked by Tresse (live and deleted), sorted by path.
+pub fn list_files(repo: &Repo) -> Result<Vec<TrackedFile>, String> {
+    commands::history::list_files(repo).map_err(|e| e.to_string())
+}
+
+/// Versions that touched `path`, newest first.
+pub fn file_history(repo: &Repo, path: &str) -> Result<Vec<PathHistoryItem>, String> {
+    commands::history::file_history(repo, path).map_err(|e| e.to_string())
+}
+
+/// Sources of all versions strictly after `target_source` in canonical order.
+pub fn versions_after(repo: &Repo, target_source: u64) -> Result<Vec<u64>, String> {
+    commands::history::versions_after(repo, target_source).map_err(|e| e.to_string())
+}
+
+/// Preview what reverting `version_sources` (optionally limited to `paths`) will change.
+pub fn preview_revert(
+    repo: &Repo,
+    version_sources: &[u64],
+    paths: Option<&[String]>,
+) -> Result<Vec<PathChange>, String> {
+    commands::history::preview_revert(repo, version_sources, paths).map_err(|e| e.to_string())
+}
+
+/// Preview the resulting diff of a file if `version_sources` are reverted.
+pub fn preview_revert_file(
+    repo: &Repo,
+    version_sources: &[u64],
+    path: &str,
+) -> Result<FileDiffView, String> {
+    commands::history::preview_revert_file(repo, version_sources, path).map_err(|e| e.to_string())
+}
+
+/// Revert one or more versions (across the whole repo or for `paths` only),
+/// creating a new version and updating affected files in the working tree.
+pub fn revert_versions(
+    repo: &Repo,
+    version_sources: &[u64],
+    paths: Option<&[String]>,
+) -> Result<RevertResult, String> {
+    commands::revert::run(repo, version_sources, paths).map_err(|e| e.to_string())
+}
+
+/// Restore the working tree to a specific historical version (overwrites worktree).
+pub fn restore_version(repo: &Repo, version_spec: &str) -> Result<RestoreResult, String> {
+    commands::restore::run_with_report(repo, Some(version_spec)).map_err(|e| e.to_string())
+}
+
+/// Collect unreachable local CAS objects under the repository lock.
+pub fn gc(repo: &Repo) -> Result<GcResult, String> {
+    commands::gc::run(repo).map_err(|e| e.to_string())
 }
 
 /// Exchange Tresse objects with the configured remote. The working folder is

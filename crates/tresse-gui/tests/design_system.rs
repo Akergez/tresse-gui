@@ -1,4 +1,4 @@
-//! The window is drawn with the design system alone (`gpui-adaptive`):
+//! The window is drawn with the design system alone (`fiber`):
 //! gpui-kit's components, its base and its assets are what the system is
 //! made of, not what this application calls. This fails on any direct use
 //! of them in the application's sources, and on a new one.

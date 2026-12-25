@@ -295,3 +295,108 @@ fn upstream_cli_and_embedded_client_share_config_history_locks_and_sync() {
     assert!(!locked.status.success());
     assert!(String::from_utf8_lossy(&locked.stderr).contains("another tresse operation"));
 }
+
+#[test]
+fn history_diff_revert_restore_and_gc_work_end_to_end() {
+    use crate::{CommitResult, FileDiffView, Highlight, PathStatus};
+
+    let dir = tempfile::tempdir().unwrap();
+    let repo = Repo::open_fs(dir.path()).unwrap();
+    crate::init(&repo).unwrap();
+
+    // Version 1: create note.md
+    std::fs::write(dir.path().join("note.md"), "# Title\n\nFirst line.\n").unwrap();
+    let v1 = crate::commit_with_report(&repo).unwrap();
+    assert!(matches!(v1, CommitResult::Committed { .. }));
+    assert_eq!(crate::commit_with_report(&repo).unwrap(), CommitResult::NoChange);
+
+    // Version 2: modify note.md and add second.md
+    std::fs::write(
+        dir.path().join("note.md"),
+        "# Title\n\nFirst line.\nSecond line.\n",
+    )
+    .unwrap();
+    std::fs::write(dir.path().join("second.md"), "Extra file.\n").unwrap();
+    crate::commit(&repo).unwrap();
+
+    // Version 3: delete second.md
+    std::fs::remove_file(dir.path().join("second.md")).unwrap();
+    crate::commit(&repo).unwrap();
+
+    // Overview & version log (newest first)
+    let ov = crate::overview(&repo).unwrap();
+    assert_eq!(ov.version_count, 3);
+    assert!(ov.active_files >= 2); // note.md + tresse.toml
+    assert_eq!(ov.deleted_files, 1); // second.md
+
+    let versions = crate::list_versions(&repo).unwrap();
+    assert_eq!(versions.len(), 3);
+    assert_eq!(versions[0].number, 3);
+    assert_eq!(versions[1].number, 2);
+    assert_eq!(versions[2].number, 1);
+
+    let v3_src = versions[0].source;
+    let v2_src = versions[1].source;
+    let v1_src = versions[2].source;
+
+    // Diff of note.md in v2 shows added "Second line."
+    let diff = crate::version_diff_file(&repo, v2_src, "note.md").unwrap();
+    match diff {
+        FileDiffView::Painted { status, segments } => {
+            assert_eq!(status, PathStatus::Modified);
+            assert!(segments
+                .iter()
+                .any(|s| s.highlight == Highlight::Added && s.text.contains("Second line.")));
+        }
+        other => panic!("expected painted diff, got {other:?}"),
+    }
+
+    // File history of second.md: deleted in v3, added in v2
+    let hist = crate::file_history(&repo, "second.md").unwrap();
+    assert_eq!(hist.len(), 2);
+    assert_eq!(hist[0].source, v3_src);
+    assert_eq!(hist[0].status, PathStatus::Deleted);
+    assert_eq!(hist[1].source, v2_src);
+    assert_eq!(hist[1].status, PathStatus::Added);
+
+    // Compare v1 -> v3
+    let between = crate::compare_versions(&repo, Some(v1_src), v3_src).unwrap();
+    assert!(between.iter().any(|c| c.path == "note.md" && c.status == PathStatus::Modified));
+
+    // Preview reverting v3 (should resurrect second.md)
+    let preview = crate::preview_revert(&repo, &[v3_src], None).unwrap();
+    assert_eq!(preview.len(), 1);
+    assert_eq!(preview[0].path, "second.md");
+    assert_eq!(preview[0].status, PathStatus::Added);
+
+    // Revert v3 -> creates v4 and restores second.md on disk
+    let reverted = crate::revert_versions(&repo, &[v3_src], None).unwrap();
+    assert!(reverted.version_label.is_some());
+    assert_eq!(reverted.restored, 1);
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("second.md")).unwrap(),
+        "Extra file.\n"
+    );
+
+    // Revert note.md back to v1 using versions_after
+    let after_v1 = crate::versions_after(&repo, v1_src).unwrap();
+    assert!(!after_v1.is_empty());
+    let file_revert =
+        crate::revert_versions(&repo, &after_v1, Some(&["note.md".to_string()])).unwrap();
+    assert!(file_revert.version_label.is_some());
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("note.md")).unwrap(),
+        "# Title\n\nFirst line.\n"
+    );
+    // second.md stays intact because we scoped revert to note.md!
+    assert!(dir.path().join("second.md").exists());
+
+    // Restore working tree to v1 snapshot
+    let restored = crate::restore_version(&repo, &versions[2].label).unwrap();
+    assert_eq!(restored.version_label.as_deref(), Some(versions[2].label.as_str()));
+    assert!(!dir.path().join("second.md").exists());
+
+    // GC succeeds cleanly
+    let gc = crate::gc(&repo).unwrap();
+    let _ = gc.removed_objects;
+}

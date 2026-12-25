@@ -8,29 +8,32 @@
 
 use std::rc::Rc;
 
-use gpui_adaptive::{
-    ActiveColors as _, Collection, Command, Confirm, Empty, ItemActions, ListRow, Notice, Signal,
-    Tile, Tone,
+use fiber::{
+    ActiveColors as _, Collection, Command, Confirm, Empty, ItemActions, ListRow, Notice, Pill,
+    SectionHeader, Signal, Tile, Tone,
 };
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Entity, EventEmitter, SharedString, WeakEntity, Window, div};
 
 use crate::folders;
 use crate::settings::{RepoRecord, Settings};
-use crate::sync_engine::{self, SyncEngine};
+use crate::sync_engine::{self, Phase, SyncEngine};
 use crate::ui::Lucide;
 use tresse_client::{RemoteConfig, StorageType};
 
 /// What the list asks the window to do.
 pub enum Event {
-    /// Open one folder's page.
+    /// Open one folder's workspace.
     Open(RepoRecord),
+    /// A folder was removed from the managed list.
+    Removed(String),
 }
 
 /// One folder as the list shows it.
 struct Row {
     record: RepoRecord,
     remote: Option<RemoteConfig>,
+    version_count: Option<usize>,
     /// What is wrong with the folder itself: it moved, the grant is gone, or
     /// it is not (or no longer) a Tresse repository.
     problem: Option<String>,
@@ -43,6 +46,7 @@ impl Row {
         let mut row = Row {
             record: record.clone(),
             remote: None,
+            version_count: None,
             problem: None,
         };
         if !record.saf && !std::path::Path::new(&record.path).is_dir() {
@@ -69,7 +73,13 @@ impl Row {
         }
         match tresse_client::config::read_remote(repo.vault().as_ref()) {
             Ok(remote) => row.remote = remote,
-            Err(error) => row.problem = Some(error),
+            Err(error) => {
+                row.problem = Some(error);
+                return row;
+            }
+        }
+        if let Ok(overview) = tresse_client::overview(&repo) {
+            row.version_count = Some(overview.version_count);
         }
         row
     }
@@ -79,6 +89,7 @@ impl Row {
 pub struct Repositories {
     rows: Vec<Row>,
     engine: Entity<SyncEngine>,
+    selected_path: Option<String>,
 }
 
 impl EventEmitter<Event> for Repositories {}
@@ -86,10 +97,15 @@ impl EventEmitter<Event> for Repositories {}
 impl Repositories {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let engine = SyncEngine::global(cx);
-        cx.observe(&engine, |_, _, cx| cx.notify()).detach();
+        cx.observe(&engine, |this, _, cx| {
+            this.reload(cx);
+            cx.notify();
+        })
+        .detach();
         let mut repositories = Self {
             rows: Vec::new(),
             engine,
+            selected_path: None,
         };
         repositories.reload(cx);
         repositories
@@ -99,7 +115,15 @@ impl Repositories {
         self.rows.len()
     }
 
-    /// Reads every folder again: its remote, and what the latest sync said.
+    /// Marks which folder is currently open beside the list.
+    pub fn set_selected(&mut self, path: Option<String>, cx: &mut Context<Self>) {
+        if self.selected_path != path {
+            self.selected_path = path;
+            cx.notify();
+        }
+    }
+
+    /// Reads every folder again: its remote, version count, and what the latest sync said.
     pub(crate) fn reload(&mut self, cx: &App) {
         self.rows = Settings::global(cx)
             .repositories()
@@ -231,7 +255,7 @@ impl Repositories {
         )
         .body(
             "The folder has no Tresse history yet. One is started in it and its files are \
-                 kept as they are; the first sync versions them.",
+             kept as they are; the first commit or sync versions them.",
         )
         .confirm(make)
         .open(window, cx);
@@ -280,48 +304,69 @@ impl Repositories {
     fn remove(&mut self, path: &str, cx: &mut Context<Self>) {
         Settings::update(cx, |settings| settings.remove_repository(path));
         self.reload(cx);
+        cx.emit(Event::Removed(path.to_string()));
         cx.notify();
     }
 
     fn row(&self, row: &Row, cx: &mut Context<Self>) -> ListRow {
+        let colors = cx.colors();
         let key = row.record.path.clone();
         let status = self.engine.read(cx).status(&key);
         let id = SharedString::from(format!("folder-{key}"));
+        let selected = self.selected_path.as_deref() == Some(key.as_str());
+
+        let (tile_icon, tile_color) = if row.problem.is_some() || status.phase == Phase::Failed {
+            (Lucide::TriangleAlert, colors.danger)
+        } else if row.remote.is_some() {
+            (Lucide::FolderSync, colors.accent)
+        } else {
+            (Lucide::FolderGit2, colors.info)
+        };
+
+        let mut pills = Vec::new();
+        if let Some(count) = row.version_count {
+            let label = if count == 1 {
+                "1 ver".to_string()
+            } else {
+                format!("{count} vers")
+            };
+            pills.push(Pill::new(label, colors.accent).icon(Lucide::Clock));
+        }
+        if let Some(remote) = &row.remote {
+            pills.push(Pill::new(storage_label(remote.storage_type), colors.info));
+        } else if row.problem.is_none() {
+            pills.push(Pill::new("Local", colors.muted));
+        }
+
         let mut list_row = ListRow::new(id, row.record.name.clone())
-            .leading(Tile::new(Lucide::Folder, cx.colors().accent))
-            .subtitle(key.clone());
+            .leading(Tile::new(tile_icon, tile_color))
+            .subtitle(key.clone())
+            .pills(pills)
+            .selected(selected)
+            .unread(status.phase.is_running());
+
         if status.phase.is_running() {
             list_row = list_row
-                .trailing(
-                    div()
-                        .text_color(cx.colors().muted)
-                        .child(status.phase.label()),
-                )
+                .trailing(div().text_color(colors.accent).child(status.phase.label()))
                 .signal(Some(Signal::Busy));
         } else if let Some(error) = &status.error {
             list_row = list_row
                 .supporting(error.clone())
-                .supporting_tone(Tone::Danger);
-        } else {
-            match (&row.problem, &row.remote) {
-                (Some(problem), _) => {
-                    list_row = list_row
-                        .supporting(problem.clone())
-                        .supporting_tone(Tone::Danger);
-                }
-                (None, Some(remote)) => {
-                    let mut label = storage_label(remote.storage_type).to_string();
-                    if let Some(at) = status.finished_at.or(row.record.last_sync_at) {
-                        label.push_str(&format!(" · {}", sync_engine::clock(at)));
-                    }
-                    list_row = list_row.trailing(div().text_color(cx.colors().muted).child(label));
-                }
-                (None, None) => {
-                    list_row = list_row
-                        .trailing(div().text_color(cx.colors().muted).child("Not connected"));
-                }
-            }
+                .supporting_tone(Tone::Danger)
+                .signal(Some(Signal::Waiting(Tone::Danger)));
+        } else if let Some(problem) = &row.problem {
+            list_row = list_row
+                .supporting(problem.clone())
+                .supporting_tone(Tone::Danger)
+                .signal(Some(Signal::Waiting(Tone::Danger)));
+        } else if let Some(at) = status.finished_at.or(row.record.last_sync_at) {
+            list_row = list_row.trailing(
+                div()
+                    .text_color(colors.muted)
+                    .child(sync_engine::clock(at)),
+            );
         }
+
         let open = {
             let this = cx.weak_entity();
             let record = row.record.clone();
@@ -339,13 +384,9 @@ impl Repositories {
         let path = row.record.path.clone();
         let name = row.record.name.clone();
         let record = row.record.clone();
-        let remove_id = SharedString::from(format!("remove-folder-{path}"));
-        let configure_id = SharedString::from(format!("configure-folder-{path}"));
-        let sync_id = SharedString::from(format!("sync-folder-{path}"));
+        let has_remote = row.remote.is_some();
         let engine = self.engine.clone();
-        let sync_engine = engine.clone();
-        let sync_record = record.clone();
-        let configure_record = record.clone();
+
         let changed_this = this.clone();
         let changed: Rc<dyn Fn(&mut Window, &mut App)> = Rc::new(move |_, cx| {
             changed_this
@@ -355,34 +396,70 @@ impl Repositories {
                 })
                 .ok();
         });
-        let sync_this = this.clone();
-        ItemActions::new()
-            .title(name.clone())
+
+        let mut actions = ItemActions::new().title(name.clone());
+        if has_remote {
+            let sync_engine = engine.clone();
+            let sync_record = record.clone();
+            let sync_this = this.clone();
+            actions = actions.command(
+                Command::new(SharedString::from(format!("sync-folder-{path}")), "Sync now")
+                    .icon(Lucide::RefreshCw)
+                    .on_trigger(move |_, cx| {
+                        sync_this
+                            .update(cx, |_, cx| {
+                                sync_engine::sync(&sync_engine, sync_record.clone(), cx)
+                            })
+                            .ok();
+                    }),
+            );
+        }
+
+        let commit_engine = engine.clone();
+        let commit_record = record.clone();
+        let commit_this = this.clone();
+        let configure_record = record.clone();
+
+        actions
             .command(
-                Command::new(sync_id, "Sync now").on_trigger(move |_, cx| {
-                    sync_this
+                Command::new(
+                    SharedString::from(format!("commit-folder-{path}")),
+                    "Commit snapshot",
+                )
+                .icon(Lucide::GitCommitHorizontal)
+                .on_trigger(move |_, cx| {
+                    commit_this
                         .update(cx, |_, cx| {
-                            sync_engine::sync(&sync_engine, sync_record.clone(), cx)
+                            sync_engine::commit(&commit_engine, commit_record.clone(), cx)
                         })
                         .ok();
                 }),
             )
             .command(
-                Command::new(configure_id, "Configure connection…").on_trigger(move |window, cx| {
+                Command::new(
+                    SharedString::from(format!("configure-folder-{path}")),
+                    "Configure connection…",
+                )
+                .icon(Lucide::Link2)
+                .on_trigger(move |window, cx| {
                     crate::connect::open(configure_record.clone(), changed.clone(), window, cx);
                 }),
             )
             .command(
-                Command::new(remove_id, "Remove from list")
-                    .destructive()
-                    .on_trigger(move |window, cx| {
-                        let path = path.clone();
-                        this.update(cx, |this, cx| this.remove(&path, cx)).ok();
-                        Notice::new(format!(
-                            "Removed “{name}” from the list. The folder and its history stay where they are."
-                        ))
-                        .push(window, cx);
-                    }),
+                Command::new(
+                    SharedString::from(format!("remove-folder-{path}")),
+                    "Remove from list",
+                )
+                .icon(Lucide::Trash)
+                .destructive()
+                .on_trigger(move |window, cx| {
+                    let path = path.clone();
+                    this.update(cx, |this, cx| this.remove(&path, cx)).ok();
+                    Notice::new(format!(
+                        "Removed “{name}” from the list. The folder and its history stay where they are."
+                    ))
+                    .push(window, cx);
+                }),
             )
     }
 }
@@ -392,14 +469,46 @@ impl Render for Repositories {
         if self.rows.is_empty() {
             return Empty::new(Lucide::FolderOpen, "No folders yet")
                 .body(
-                    "Add a folder to keep its history in Tresse and sync it with a Tresse \
-                     server or your own bucket.",
+                    "Add a folder to browse its Tresse version history, inspect diffs, revert \
+                     changes, and sync with a Tresse server or S3 bucket.",
                 )
                 .action(add_command(cx.weak_entity()))
                 .into_any_element();
         }
-        let rows: Vec<ListRow> = self.rows.iter().map(|row| self.row(row, cx)).collect();
-        Collection::new("folders").children(rows).into_any_element()
+
+        let mut attention = Vec::new();
+        let mut connected = Vec::new();
+        let mut local = Vec::new();
+        for row in &self.rows {
+            let status = self.engine.read(cx).status(&row.record.path);
+            let item = self.row(row, cx);
+            if row.problem.is_some() || status.phase == Phase::Failed {
+                attention.push(item);
+            } else if row.remote.is_some() {
+                connected.push(item);
+            } else {
+                local.push(item);
+            }
+        }
+
+        let non_empty_groups =
+            usize::from(!attention.is_empty())
+                + usize::from(!connected.is_empty())
+                + usize::from(!local.is_empty());
+
+        if non_empty_groups <= 1 {
+            let all = attention.into_iter().chain(connected).chain(local);
+            return Collection::new("folders").children(all).into_any_element();
+        }
+
+        Collection::new("folders")
+            .section(
+                SectionHeader::new("Needs attention").tone(Tone::Danger),
+                attention,
+            )
+            .section(SectionHeader::new("Synced"), connected)
+            .section(SectionHeader::new("Local"), local)
+            .into_any_element()
     }
 }
 
@@ -415,8 +524,8 @@ pub fn add_command(this: WeakEntity<Repositories>) -> Command {
 
 fn storage_label(storage: StorageType) -> &'static str {
     match storage {
-        StorageType::Http => "Tresse server",
-        StorageType::S3 => "Own bucket",
+        StorageType::Http => "Server",
+        StorageType::S3 => "S3",
     }
 }
 

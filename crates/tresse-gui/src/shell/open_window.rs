@@ -1,4 +1,4 @@
-use gpui_adaptive::AppFrame;
+use fiber::AppFrame;
 use gpui_kit::{App, AppContext, Bounds, WindowBounds, WindowOptions};
 
 use super::Session;

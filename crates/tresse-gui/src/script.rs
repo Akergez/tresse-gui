@@ -40,7 +40,7 @@
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
-use gpui_adaptive::{ActiveColors as _, Env, Sheet};
+use fiber::{ActiveColors as _, Env, Sheet};
 use gpui_kit::{
     AnyWindowHandle, App, KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, ScrollDelta, ScrollWheelEvent,
@@ -169,13 +169,15 @@ fn pointer(window: &mut Window, position: Point<Pixels>, cx: &mut App) {
 /// What `expect:<what>` compares against, or `None` for a name it does not
 /// know — which fails the script too, so a misspelt check cannot pass.
 fn observe(what: &str, window: &mut Window, cx: &mut App) -> Option<String> {
-    let shell = crate::shell::current(cx)?;
-    let shell = shell.read(cx);
+    let shell_entity = crate::shell::current(cx)?;
+    let stage = shell_entity.read(cx).stage(cx);
+    let route = shell_entity.read(cx).route(cx);
+    let shell = shell_entity.read(cx);
     // The ones that are about the window rather than about a folder.
     match what {
         "stage" => {
             return Some(
-                match shell.stage() {
+                match &stage {
                     Stage::Starting => "starting",
                     Stage::Repositories => "folders",
                     Stage::Repository(_) => "repository",
@@ -183,6 +185,7 @@ fn observe(what: &str, window: &mut Window, cx: &mut App) -> Option<String> {
                 .to_string(),
             );
         }
+        "route" => return Some(route.name().to_string()),
         "folders" => return Some(shell.repositories().read(cx).len().to_string()),
         "dialog" | "sheet" => {
             let open = Sheet::is_open(window, cx);
@@ -198,40 +201,48 @@ fn observe(what: &str, window: &mut Window, cx: &mut App) -> Option<String> {
         _ => {}
     }
 
-    let Stage::Repository(view) = shell.stage() else {
+    let Stage::Repository(view) = stage else {
         return None;
     };
     let view = view.read(cx);
     let record = view.record();
     Some(
         match what {
-            "folder" => record.name.as_str(),
+            "folder" => record.name.clone(),
             "folder-remote" => {
                 if view.remote().is_some() {
-                    "yes"
+                    "yes".to_string()
                 } else {
-                    "no"
+                    "no".to_string()
                 }
             }
             "folder-problem" => {
                 if view.problem().is_some() {
-                    "yes"
+                    "yes".to_string()
                 } else {
-                    "no"
+                    "no".to_string()
                 }
             }
+            "tab" => view.tab().key().to_string(),
+            "versions" => view.version_count().to_string(),
+            "files" => view.file_count().to_string(),
             "sync" => {
                 let status = SyncEngine::global(cx).read(cx).status(&record.path);
                 match status.phase {
                     Phase::Idle => "idle",
-                    Phase::Committing | Phase::Exchanging | Phase::Applying => "running",
+                    Phase::Committing
+                    | Phase::Exchanging
+                    | Phase::Applying
+                    | Phase::Reverting
+                    | Phase::Restoring
+                    | Phase::Cleaning => "running",
                     Phase::Done => "done",
                     Phase::Failed => "failed",
                 }
+                .to_string()
             }
             _ => return None,
-        }
-        .to_string(),
+        },
     )
 }
 

@@ -1,13 +1,14 @@
 //! The window, and what is in it at each stage of a launch.
 //!
-//! A launch is in one of three stages. With nothing set up it asks which
-//! folder to add; with folders it lists them; and when a folder can no
-//! longer be read it says so instead of forgetting it.
-//!
-//! [`Shell`] is the one view the window holds. It owns the stage, and draws
-//! it in the window's [`gpui_adaptive::AppFrame`]: the title bar on a
-//! desktop, the room under the status bar on a phone, and the sheets and
-//! notices over everything.
+//! [`Shell`] is the one view the window holds. It drives a Material 3
+//! Expressive multi-pane [`fiber::Navigator`] inside a [`fiber::AppFrame`]:
+//! - On desktop (`Medium`/`Expanded`), the folders list, the open repository
+//!   workspace (Overview / Versions / Files), and the version/diff/file-history
+//!   inspector stand side by side as rounded `surface` panes over `surface_low`,
+//!   crowned by a rich 64 px desktop header with a tonal [`fiber::ButtonGroup`]
+//!   and a bottom status bar.
+//! - On a compact window or phone (`Touch`), the same routes stack with
+//!   Material transitions, predictive back, swipe-back, and FABs.
 
 mod actions;
 mod open_window;
@@ -37,6 +38,10 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("ctrl-q", Quit, None),
         KeyBinding::new("ctrl-n", AddFolder, Some(CONTEXT)),
         KeyBinding::new("ctrl-,", OpenSettings, Some(CONTEXT)),
+        KeyBinding::new("ctrl-r", RefreshActive, Some(CONTEXT)),
+        KeyBinding::new("ctrl-shift-s", SyncActive, Some(CONTEXT)),
+        KeyBinding::new("ctrl-shift-c", CommitActive, Some(CONTEXT)),
+        KeyBinding::new("alt-left", GoBack, Some(CONTEXT)),
     ]);
     cx.on_action(|_: &Quit, cx| cx.quit());
 

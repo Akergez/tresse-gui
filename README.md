@@ -5,22 +5,32 @@ Folders versioned and synchronized with
 Tresse repository or a new one started in place — connect it to a Tresse
 server or your own S3-compatible bucket, and sync.
 
-Built with GPUI Kit and the `gpui-adaptive` design system, the same stack as
-Money Manager. One window, drawn once for a pointer and a finger.
+Built with GPUI Kit and the `fiber` Material 3 Expressive design system
+(`gpui-mobile-components`), the same stack as Money Manager. One window, drawn
+once for a pointer and a finger.
 
 ## What it does
 
 - **Folders.** A folder with `.tresse/` in it is an existing repository; any
   other folder can be made one. The list reads each folder's own files —
   never a cached copy of them.
+- **Versions & diffs.** Browse the canonical version timeline of any folder,
+  inspect every added, modified, or deleted path with painted inline diffs,
+  compare any two versions, and view per-file history across versions.
+- **Safe revert & restore.** Preview affected files and resulting diffs before
+  reverting one or more versions, reverting to an earlier version, or reverting
+  individual paths — creating a new CRDT version without erasing history — or
+  restore the working tree directly to a historical snapshot.
 - **Connections.** The server's page (a connection string comes back from
   it), a connection string from another device, or every field by hand:
   server URL and token, or endpoint, region, bucket and keys. The encryption
   key is made here and never leaves the folder.
-- **Sync.** Reading the folder, exchanging encrypted objects, applying what
-  arrived — each step in the background, with the phase on the list row and
-  on the folder's page. One sync per folder at a time; the repository lock
-  is the CLI's, so the terminal and this window exclude each other.
+- **Sync & maintenance.** Reading the folder, exchanging encrypted objects,
+  applying what arrived, taking local snapshots, and cleaning unreachable CAS
+  objects (GC) — each step in the background, with the phase on the list row
+  and on the folder's workspace. One operation per folder at a time; the
+  repository lock is the CLI's, so the terminal and this window exclude each
+  other.
 - **The format is the CLI's.** Configuration, layout, locking, file index and
   operation journal are the ones `tresse` writes, so a folder synced here can
   be read by the terminal and the other clients.

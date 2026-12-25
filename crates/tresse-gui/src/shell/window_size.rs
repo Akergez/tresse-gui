@@ -1,9 +1,9 @@
 use gpui_kit::{App, Pixels, Size, size};
 
-/// The window a desktop opens, in rems: wide enough for the list of folders
-/// with each folder's path and sync state, at whatever size the interface is
-/// drawn.
-const INITIAL: (f32, f32) = (72.0, 48.0);
+/// The window a desktop opens, in rems: wide enough for the multi-pane layout
+/// (folders, repository workspace, and diff inspector), at whatever size the
+/// interface is drawn.
+const INITIAL: (f32, f32) = (78.0, 50.0);
 
 /// The smallest the window can be made, in rems: a phone held upright.
 const MINIMUM: (f32, f32) = (21.0, 30.0);
@@ -49,7 +49,7 @@ mod tests {
 
     #[test]
     fn the_window_a_desktop_opens_has_room_for_the_widest_layout() {
-        assert!(INITIAL.0 >= gpui_adaptive::env::EXPANDED_FROM);
-        assert!(MINIMUM.0 < gpui_adaptive::env::COMPACT_BELOW);
+        assert!(INITIAL.0 >= fiber::env::EXPANDED_FROM);
+        assert!(MINIMUM.0 < fiber::env::COMPACT_BELOW);
     }
 }

@@ -11,7 +11,21 @@ use crate::cas::{
 use crate::config::TresseConfig;
 use crate::fs_writer::{VaultSource, build_shape};
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CommitResult {
+    NoChange,
+    Committed {
+        version_label: String,
+        version_source: u64,
+    },
+}
+
 pub fn run(repo: &Repo) -> Result<(), Box<dyn std::error::Error>> {
+    run_with_report(repo)?;
+    Ok(())
+}
+
+pub fn run_with_report(repo: &Repo) -> Result<CommitResult, Box<dyn std::error::Error>> {
     let vault = repo.vault();
     match vault.metadata(".tresse")? {
         Some(meta) if meta.is_dir => {}
@@ -64,22 +78,29 @@ pub fn run(repo: &Repo) -> Result<(), Box<dyn std::error::Error>> {
         },
         &mut NoJournal,
     )?;
-    match outcome {
-        CommitOutcome::NoChange => println!("no changes detected"),
+    let result = match outcome {
+        CommitOutcome::NoChange => {
+            println!("no changes detected");
+            CommitResult::NoChange
+        }
         CommitOutcome::Committed {
             version,
             root_object,
             ..
         } => {
+            let version_label = VersionLabel::from_source(version.source).format();
             println!(
-                "committed version {} ({})",
-                VersionLabel::from_source(version.source).format(),
+                "committed version {version_label} ({})",
                 &root_object[..12]
             );
+            CommitResult::Committed {
+                version_label,
+                version_source: version.source,
+            }
         }
-    }
+    };
     crate::file_index::save(vault.as_ref(), &current_index)?;
     operation.finish(StepKind::Commit)?;
     operation.complete()?;
-    Ok(())
+    Ok(result)
 }

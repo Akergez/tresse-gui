@@ -10,8 +10,8 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 use std::sync::Mutex;
 
-use gpui_adaptive::prim::row;
-use gpui_adaptive::{
+use fiber::prim::row;
+use fiber::{
     ActiveScale as _, Command, Fields, Form, Labelled, Note, Notice, Purpose, Segments, Setting,
     TextField, TextFieldState, Tone,
 };
